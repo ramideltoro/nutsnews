@@ -5,6 +5,7 @@ const IDENTITY_VALUE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:@/-]{2,127}$/;
 const IMAGE_DIGEST_PATTERN = /^sha256:[a-f0-9]{64}$/;
 const SCHEMA_VERSION_PATTERN = /^[0-9]{14}$/;
 const SCHEMA_FINGERPRINT_PATTERN = /^[a-f0-9]{32}$/;
+const NETLIFY_SITE_ID_PATTERN = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const MIN_TIMEOUT_MS = 25;
 const MAX_TIMEOUT_MS = 5000;
 const DEFAULT_TIMEOUT_MS = 2000;
@@ -13,6 +14,7 @@ const TARGET_RUNTIME_ENVIRONMENTS = new Map([
   ["vps-staging", "staging"],
   ["production-vps", "production"],
   ["vercel-production", "production"],
+  ["netlify-production", "production"],
 ]);
 
 function envValue(env, name) {
@@ -198,10 +200,18 @@ export async function evaluateRuntimeReadiness({
     return result(policy, identity, false, "deployment_target_environment_mismatch");
   }
 
-  // Native Vercel deployments have no OCI digest, but they still need an exact
-  // release/build identity and the same required datastore check as the VPS.
+  const isNetlify = identity.deploymentTarget === "netlify-production";
+  if (isNetlify) {
+    const siteId = envValue(env, "SITE_ID");
+    if (!NETLIFY_SITE_ID_PATTERN.test(siteId) || siteId !== envValue(env, "NUTSNEWS_NETLIFY_SITE_ID")) {
+      return result(policy, identity, false, "deployment_target_invalid");
+    }
+  }
+
+  // Managed deployments have no OCI digest and still need an exact release
+  // identity and the same datastore check as the VPS.
   const identityCode = getIdentityReadiness(policy, identity, {
-    requireImageIdentity: !isVercel,
+    requireImageIdentity: !isVercel && !isNetlify,
   });
   if (identityCode !== "ready") {
     return result(policy, identity, false, identityCode);

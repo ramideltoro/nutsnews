@@ -32,9 +32,9 @@ function noStoreHeaders(policy: string) {
 }
 
 const nextConfig: NextConfig = {
-  // Vercel's adapter owns its output; Docker/VPS still needs standalone files.
+  // Managed Next.js adapters own their output. Docker/VPS uses standalone files.
   // https://github.com/vercel/next.js/issues/96646
-  output: process.env.VERCEL === "1" ? undefined : "standalone",
+  output: process.env.VERCEL === "1" || process.env.NETLIFY === "true" ? undefined : "standalone",
   cacheComponents: true,
   poweredByHeader: false,
   turbopack: {
