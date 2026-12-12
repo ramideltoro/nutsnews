@@ -6,7 +6,7 @@ import { LEGACY_COMPATIBLE_SCHEMA_VERSION } from "../web/migrationContract.mjs";
 const origin = "https://nutsnews-standby.netlify.app";
 const apiBase = "https://api.netlify.com/api/v1";
 const deployIdPattern = /^[a-f0-9]{24}$/;
-const siteIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const uuidPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const gitShaPattern = /^[a-f0-9]{40}$/;
 const buildIdPattern = /^[1-9][0-9]{0,19}-[1-9][0-9]{0,5}$/;
 const token = process.env.NETLIFY_AUTH_TOKEN;
@@ -19,7 +19,7 @@ const configGeneration = `netlify-${sourceCommit}-${promotionId}`;
 const deployTitle = `NutsNews ${sourceCommit} (${promotionId})`;
 
 function requireReleaseInputs() {
-  if (!siteIdPattern.test(siteId) || !team || !token || !process.env.NUTSNEWS_NETLIFY_BUILD_BACKEND_TOKEN) {
+  if (!uuidPattern.test(siteId) || !team || !token || !process.env.NUTSNEWS_NETLIFY_BUILD_BACKEND_TOKEN) {
     throw new Error("The dedicated Netlify project and backend build credentials are required.");
   }
   if (!gitShaPattern.test(sourceCommit) || !buildIdPattern.test(buildId) || !buildIdPattern.test(promotionId)) {
@@ -64,8 +64,14 @@ async function verifyPublishedRelease(expectedConfigGeneration) {
   }
   const homepage = await (await readOrigin("/")).text();
   const feed = await (await readOrigin("/api/articles?page=0")).json();
-  if (!homepage.includes("NutsNews") || !Array.isArray(feed.articles) || feed.articles.length === 0) {
+  const articleId = Array.isArray(feed.articles) ? feed.articles[0]?.id : null;
+  if (!homepage.includes("NutsNews") || !uuidPattern.test(articleId ?? "")) {
     throw new Error("Netlify reader smoke failed for the homepage or article feed.");
+  }
+  const article = await readOrigin(`/articles/${articleId}`);
+  if (!article.headers.get("Content-Type")?.includes("text/html") ||
+    !(await article.text()).includes("NutsNews")) {
+    throw new Error("Netlify reader smoke failed for the newest article.");
   }
 }
 
