@@ -1676,6 +1676,8 @@ async function testAuthContract() {
       },
     },
     "next-auth/providers/google": { __esModule: true, default: googleProvider },
+    "next/headers": { headers: async () => new Headers() },
+    "@/lib/adminPortal": { requiresAdminPortal: () => false },
     "@/lib/adminAuth": {
       isAllowedAdminEmail(email) {
         return email === "admin@example.com";

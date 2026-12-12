@@ -1,9 +1,11 @@
 import NextAuth from "next-auth";
 import Google from "next-auth/providers/google";
+import { headers } from "next/headers";
 import { isAllowedAdminEmail } from "@/lib/adminAuth";
 import { canonicalizeAdminAuthRedirect } from "@/lib/adminAuthOrigin";
+import { requiresAdminPortal, verifyAdminPortalRequest } from "@/lib/adminPortal";
 
-export const { handlers, auth, signIn, signOut } = NextAuth({
+const { handlers, auth: nextAuth, signIn, signOut } = NextAuth({
     trustHost: true,
     providers: [Google],
     pages: {
@@ -26,3 +28,12 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         },
     },
 });
+
+export { handlers, signIn, signOut };
+
+export async function auth() {
+    if (!requiresAdminPortal()) return nextAuth();
+    const identity = await verifyAdminPortalRequest(await headers());
+    if (!identity || !isAllowedAdminEmail(identity.email)) return null;
+    return { user: { email: identity.email }, expires: identity.expires };
+}

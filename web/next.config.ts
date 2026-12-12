@@ -37,6 +37,9 @@ const nextConfig: NextConfig = {
   output: process.env.VERCEL === "1" || process.env.NETLIFY === "true" ? undefined : "standalone",
   cacheComponents: true,
   poweredByHeader: false,
+  experimental: {
+    serverActions: { allowedOrigins: ["observability.nutsnews.com"] },
+  },
   turbopack: {
     root: path.join(__dirname),
   },

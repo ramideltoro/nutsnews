@@ -90,6 +90,19 @@ async function testSecurityHeaders() {
 }
 
 async function testMiddlewareAdminBoundary() {
+  let portalRequired = false;
+  class TestResponse {
+    headers = new Headers();
+
+    constructor(_body, options = {}) {
+      this.status = options.status ?? 200;
+    }
+
+    static next() {
+      return new TestResponse();
+    }
+  }
+
   const { middleware } = loadTsModule("web/middleware.ts", {
     "@/lib/cacheTags": {
       articleCacheTag(articleId) {
@@ -98,35 +111,47 @@ async function testMiddlewareAdminBoundary() {
       SITE_SHELL_CACHE_TAG: "site-shell",
     },
     "next/server": {
-      NextResponse: {
-        next() {
-          return { headers: new Headers() };
-        },
-      },
+      NextResponse: TestResponse,
     },
-    "@/lib/cacheTags": {
-      articleCacheTag(articleId) {
-        return `article:${articleId}`;
+    "@/lib/adminAuth": {
+      isAllowedAdminEmail: (email) => email === "admin@example.test",
+    },
+    "@/lib/adminPortal": {
+      requiresAdminPortal: () => portalRequired,
+      async verifyAdminPortalRequest(headers, request) {
+        return headers.get("authorization") === "signed-portal-request" &&
+          request.method === "GET" && request.pathname === "/admin/feeds"
+          ? { email: "admin@example.test" }
+          : null;
       },
-      SITE_SHELL_CACHE_TAG: "site-shell",
     },
   });
 
-  const adminResponse = middleware({ nextUrl: { pathname: "/admin/feeds" } });
+  const adminResponse = await middleware({ nextUrl: { pathname: "/admin/feeds" } });
   assert.equal(adminResponse.headers.get("cache-control"), "no-store, max-age=0", "admin routes are no-store");
   assert.equal(adminResponse.headers.get("x-robots-tag"), "noindex, nofollow, noarchive", "admin routes are noindex");
   assert.equal(adminResponse.headers.get("x-nutsnews-cache-policy"), "bypass-admin-cache", "admin routes use admin bypass policy");
 
-  const publicResponse = middleware({ nextUrl: { pathname: "/" } });
+  const publicResponse = await middleware({ nextUrl: { pathname: "/" } });
   assert.equal(publicResponse.headers.get("x-robots-tag"), null, "public routes do not inherit admin robots header");
   assert.equal(publicResponse.headers.get("cache-control"), null, "public routes do not inherit admin no-store header");
 
-  const articleResponse = middleware({ nextUrl: { pathname: "/articles/story-123" } });
+  const articleResponse = await middleware({ nextUrl: { pathname: "/articles/story-123" } });
   assert.equal(
     articleResponse.headers.get("cache-tag"),
     "site-shell,article:story-123",
     "public article routes retain their scoped cache tags",
   );
+
+  portalRequired = true;
+  const probe = (pathname, method, headers = new Headers()) =>
+    middleware({ nextUrl: { pathname }, method, headers });
+  const signed = new Headers({ Authorization: "signed-portal-request" });
+  const spoofed = new Headers({ "X-Forwarded-Host": "observability.nutsnews.com" });
+  assert.equal((await probe("/admin/feeds", "GET", spoofed)).status, 404);
+  assert.equal((await probe("/admin/feeds", "GET", signed)).status, 200);
+  assert.equal((await probe("/admin/feeds", "POST", signed)).status, 404);
+  assert.equal((await probe("/admin/shards", "GET", signed)).status, 404);
 }
 
 async function testExternalUrlSafety() {

@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { connection } from "next/server";
-import { auth, signOut } from "@/auth";
+import { auth } from "@/auth";
+import { AdminSignOutForm } from "../AdminSignOutForm";
 import { formatAdminDateLabel, formatAdminDateTime } from "@/lib/adminTime";
 import {
   type LocalAiDailyPoint,
@@ -535,20 +536,15 @@ export default async function LocalAiAdminPage() {
             <p className="mt-2 font-semibold text-amber-50">
               {session?.user?.email ?? "Admin"}
             </p>
-            <form
-              className="mt-3"
-              action={async () => {
-                "use server";
-                await signOut({ redirectTo: "/admin/login" });
-              }}
-            >
+            <AdminSignOutForm
+              className="mt-3" redirectTo="/admin/login">
               <button
                 type="submit"
                 className="rounded-full border border-amber-300/20 bg-black/30 px-4 py-2 text-xs font-black uppercase tracking-[0.12em] text-amber-100 transition hover:border-amber-300/50 hover:bg-amber-400/10"
               >
                 Sign Out
               </button>
-            </form>
+            </AdminSignOutForm>
           </div>
         </div>
 
