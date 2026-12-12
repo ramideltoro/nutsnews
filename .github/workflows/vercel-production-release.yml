@@ -574,7 +574,7 @@ jobs:
             echo "This workflow accepts only repository_dispatch requests from the protected infra release/recovery chain."
             if [[ "$ORDERED_RELEASE" == "true" ]]; then
               echo "This staging-qualified release deploys to Vercel and then Netlify before the protected VPS apply."
-              echo "- Infra promotion: `${PROMOTION_ID}`"
+              echo "- Infra promotion ${PROMOTION_ID}"
             else
               echo "- VPS apply run: ${VPS_APPLY_RUN_ID}"
             fi
