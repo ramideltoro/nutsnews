@@ -42,21 +42,27 @@ function getBypassCacheHeaders(policy: string): HeaderMap {
   };
 }
 
+async function adminResponse(request: NextRequest) {
+  let response = NextResponse.next();
+  if (requiresAdminPortal()) {
+    const identity = await verifyAdminPortalRequest(request.headers, {
+      method: request.method,
+      pathname: request.nextUrl.pathname,
+    });
+    if (!isAllowedAdminEmail(identity?.email)) {
+      response = new NextResponse("Not found", { status: 404 });
+    }
+  }
+  setHeaders(response, getBypassCacheHeaders("bypass-admin-cache"));
+  response.headers.set("X-Robots-Tag", "noindex, nofollow, noarchive");
+  return response;
+}
+
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
-  let response = NextResponse.next();
+  if (isAdminRoute(pathname)) return adminResponse(request);
 
-  if (isAdminRoute(pathname)) {
-    if (requiresAdminPortal()) {
-      const identity = await verifyAdminPortalRequest(request.headers, { method: request.method, pathname });
-      if (!isAllowedAdminEmail(identity?.email)) {
-        response = new NextResponse("Not found", { status: 404 });
-      }
-    }
-    setHeaders(response, getBypassCacheHeaders("bypass-admin-cache"));
-    response.headers.set("X-Robots-Tag", "noindex, nofollow, noarchive");
-  }
-
+  const response = NextResponse.next();
   const articleId = getPublicArticleId(pathname);
 
   if (articleId) {

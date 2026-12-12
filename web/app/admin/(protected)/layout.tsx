@@ -1,5 +1,5 @@
 import { Suspense } from "react";
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { connection } from "next/server";
 import { auth } from "@/auth";
 import { isAllowedAdminEmail } from "@/lib/adminAuth";
@@ -29,6 +29,8 @@ async function ProtectedAdminRequest({
 
   const session = await auth();
   const email = session?.user?.email;
+
+  if (requiresAdminPortal() && !isAllowedAdminEmail(email)) notFound();
 
   if (!email) {
     redirect("/admin/login");
