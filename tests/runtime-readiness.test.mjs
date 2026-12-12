@@ -113,6 +113,31 @@ test("Vercel waives only OCI identity while retaining release and database readi
   assert.equal(dependencyReads, 1);
 });
 
+test("Netlify readiness requires the configured Netlify site and datastore", async () => {
+  const siteId = "1d01c0c0-4554-4747-93b8-34ce3448ab95";
+  const env = productionEnvironment({
+    SITE_ID: siteId,
+    NUTSNEWS_NETLIFY_SITE_ID: siteId,
+    NUTSNEWS_DEPLOYMENT_TARGET: "netlify-production",
+    NUTSNEWS_EXPECTED_IMAGE_DIGEST: undefined,
+    NUTSNEWS_DEPLOYED_IMAGE_DIGEST: undefined,
+  });
+  const ready = await evaluateRuntimeReadiness({
+    env,
+    readSchemaContract: async () => validSchemaContract(),
+  });
+  assert.equal(ready.code, "ready");
+
+  const wrongSite = await evaluateRuntimeReadiness({
+    env: { ...env, SITE_ID: "1d01c0c0-4554-4747-93b8-34ce3448ab96" },
+    readSchemaContract: async () => validSchemaContract(),
+  });
+  assert.equal(wrongSite.code, "deployment_target_invalid");
+
+  const noDatastore = await evaluateRuntimeReadiness({ env });
+  assert.equal(noDatastore.code, "supabase_dependency_failed");
+});
+
 test("Vercel production readiness requires the authoritative production system environment", async () => {
   for (const vercelEnvironment of [undefined, "preview", "development", "Production"]) {
     const readiness = await evaluateRuntimeReadiness({

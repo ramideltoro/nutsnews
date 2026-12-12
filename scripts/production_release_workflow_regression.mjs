@@ -194,7 +194,7 @@ requireText(
 );
 requireText(
   automaticReleaseWorkflow,
-  "The infra chain will deploy VPS staging, run qualification, apply VPS production, deploy Vercel production, and roll back VPS automatically if Vercel promotion fails.",
+  "The infra chain qualifies VPS staging, deploys the verified release to Vercel and then Netlify, and applies VPS production after both hosted checks pass.",
   "Automatic release summary must describe the complete protected release chain.",
 );
 
@@ -224,6 +224,22 @@ requireText(
   "name: Deploy Vercel Production Release",
   "Vercel production must be named as the protected release stage.",
 );
+assert.ok(
+  vercelRecoveryWorkflow.indexOf("Verify Vercel production identity") <
+    vercelRecoveryWorkflow.indexOf("Publish and verify the same release on Netlify"),
+  "The hosted workflow must verify Vercel before Netlify is published.",
+);
+for (const protection of [
+  "nutsnews-hosted-production-release",
+  "Ordered releases require main and the infra promotion run-attempt.",
+  "https://nutsnews.vercel.app/readyz",
+  "needs: deploy",
+  "success() && github.event.action == 'nutsnews-hosted-production-release'",
+  "NETLIFY_AUTH_TOKEN: ${{ secrets.NUTSNEWS_NETLIFY_AUTH_TOKEN }}",
+  "run: node scripts/deploy_netlify_release.mjs",
+]) {
+  requireText(vercelRecoveryWorkflow, protection, "The hosted workflow must bind and verify both deployments.");
+}
 requireText(
   vercelRecoveryWorkflow,
   "This workflow accepts only repository_dispatch requests from the protected infra release/recovery chain.",
