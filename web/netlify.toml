@@ -1,5 +1,5 @@
 [build]
-  command = "npm run build"
+  command = "node ../scripts/netlify_web_build.mjs"
   publish = ".next"
 
 [build.environment]

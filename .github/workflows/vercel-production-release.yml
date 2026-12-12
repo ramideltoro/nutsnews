@@ -1,10 +1,14 @@
 name: Deploy Vercel Production Release
-run-name: Deploy Vercel production ${{ github.event.client_payload.source_commit }}
+run-name: >-
+  ${{ github.event.action == 'nutsnews-hosted-production-release' &&
+      format('Deploy hosted production {0} ({1})', github.event.client_payload.source_commit, github.event.client_payload.promotion_id) ||
+      format('Deploy Vercel production {0}', github.event.client_payload.source_commit) }}
 
 on:
   repository_dispatch:
     types:
       - nutsnews-vercel-production-release
+      - nutsnews-hosted-production-release
 
 permissions:
   contents: read
@@ -17,13 +21,15 @@ jobs:
   deploy:
     name: Deploy protected Vercel production release
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 55
     environment: Production
     env:
       SOURCE_REPOSITORY: ${{ github.event.client_payload.source_repository }}
       SOURCE_COMMIT: ${{ github.event.client_payload.source_commit }}
       IMAGE_DIGEST: ${{ github.event.client_payload.image_digest }}
       BUILD_ID: ${{ github.event.client_payload.build_id }}
+      ORDERED_RELEASE: ${{ github.event.action == 'nutsnews-hosted-production-release' }}
+      PROMOTION_ID: ${{ github.event.client_payload.promotion_id }}
       VPS_APPLY_RUN_ID: ${{ github.event.client_payload.vps_apply_run_id }}
       VPS_STAGING_DEPLOYMENT_ID: ${{ github.event.client_payload.staging_deployment_id }}
       VPS_QUALIFICATION_RUN_ID: ${{ github.event.client_payload.qualification_run_id }}
@@ -65,13 +71,19 @@ jobs:
             echo "Build ID must be run-attempt." >&2
             exit 1
           fi
-          if [[ ! "$VPS_APPLY_RUN_ID" =~ ^[1-9][0-9]{0,19}$ ]]; then
-            echo "VPS apply run ID must be numeric." >&2
-            exit 1
-          fi
           release_kind="${RELEASE_KIND:-release}"
           if [[ "$release_kind" != "release" && "$release_kind" != "rollback" ]]; then
             echo "Release kind must be release or rollback." >&2
+            exit 1
+          fi
+          if [[ "$ORDERED_RELEASE" == "true" ]]; then
+            if [[ "$GITHUB_REF" != "refs/heads/main" || "$release_kind" != "release" ||
+              ! "$PROMOTION_ID" =~ ^[1-9][0-9]{0,19}-[1-9][0-9]{0,5}$ ]]; then
+              echo "Ordered releases require main and the infra promotion run-attempt." >&2
+              exit 1
+            fi
+          elif [[ ! "$VPS_APPLY_RUN_ID" =~ ^[1-9][0-9]{0,19}$ ]]; then
+            echo "VPS apply run ID must be numeric." >&2
             exit 1
           fi
           if [[ "$PRODUCTION_WRITES_PAUSED" != "true" && "$PRODUCTION_WRITES_PAUSED" != "false" ]]; then
@@ -474,16 +486,26 @@ jobs:
                 ),
               )
             : [];
+          const publicStandbyReadiness = "https://nutsnews.vercel.app/readyz";
+          const orderedRelease = process.env.ORDERED_RELEASE === "true";
           const targets = unique([...secondaryTargets, ...failoverAliases]).map((target) => new URL("/healthz", target).toString());
+          if (orderedRelease) targets.push(publicStandbyReadiness);
           const deadline = Date.now() + 10 * 60 * 1000;
           async function readHealth(url) {
-            const response = await fetch(url, { headers });
+            const publicStandby = url === publicStandbyReadiness;
+            const response = await fetch(url, {
+              headers: publicStandby ? { "Cache-Control": "no-cache" } : headers,
+              signal: AbortSignal.timeout(15000),
+            });
             if (!response.ok) {
               throw new Error(`${url} returned HTTP ${response.status}`);
             }
             const payload = await response.json();
             if (payload?.ok !== true) {
               throw new Error(`${url} did not return ok=true`);
+            }
+            if (publicStandby && payload.ready !== true) {
+              throw new Error("The public Vercel standby is not ready.");
             }
             if (payload?.sourceCommit !== expectedCommit) {
               throw new Error(`${url} reports sourceCommit=${payload?.sourceCommit}`);
@@ -496,7 +518,7 @@ jobs:
             }
           }
           for (const target of targets) {
-            let lastError;
+            let lastError = new Error(`Timed out verifying ${target}.`);
             while (Date.now() < deadline) {
               try {
                 await readHealth(target);
@@ -549,11 +571,16 @@ jobs:
           {
             echo "## Protected Vercel production release"
             echo
-            echo "This workflow accepts only repository_dispatch requests from the protected infra release/recovery chain. Automatic main releases reach it only after immutable image publication, VPS staging qualification, and successful protected VPS production apply."
+            echo "This workflow accepts only repository_dispatch requests from the protected infra release/recovery chain."
+            if [[ "$ORDERED_RELEASE" == "true" ]]; then
+              echo "This staging-qualified release deploys to Vercel and then Netlify before the protected VPS apply."
+              echo "- Infra promotion: `${PROMOTION_ID}`"
+            else
+              echo "- VPS apply run: ${VPS_APPLY_RUN_ID}"
+            fi
             echo
             echo "- Source commit: \`${SOURCE_COMMIT}\`"
             echo "- Release kind: \`${RELEASE_KIND}\`"
-            echo "- VPS apply run: ${VPS_APPLY_RUN_ID}"
             if [[ "$RELEASE_KIND" == "release" ]]; then
               echo "- VPS staging deployment: \`${VPS_STAGING_DEPLOYMENT_ID}\`"
               echo "- VPS staging qualification run: ${VPS_QUALIFICATION_RUN_ID}"
@@ -603,6 +630,7 @@ jobs:
             build_id: process.env.BUILD_ID || "",
             vps_image_digest: process.env.IMAGE_DIGEST || "",
             vps_apply_run_id: process.env.VPS_APPLY_RUN_ID || "",
+            infra_promotion_id: process.env.PROMOTION_ID || "",
             vps_staging_deployment_id: process.env.VPS_STAGING_DEPLOYMENT_ID || "",
             vps_qualification_run_id: process.env.VPS_QUALIFICATION_RUN_ID || "",
             vps_staging_admin_backend_smoke_result: process.env.STAGING_ADMIN_BACKEND_SMOKE_RESULT || "",
@@ -633,3 +661,58 @@ jobs:
           path: ${{ runner.temp }}/vercel-release-evidence.json
           if-no-files-found: ignore
           retention-days: 90
+
+  netlify:
+    name: Deploy verified Vercel release to Netlify
+    needs: deploy
+    if: ${{ success() && github.event.action == 'nutsnews-hosted-production-release' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: Production
+    env:
+      SOURCE_COMMIT: ${{ github.event.client_payload.source_commit }}
+      BUILD_ID: ${{ github.event.client_payload.build_id }}
+      PROMOTION_ID: ${{ github.event.client_payload.promotion_id }}
+    steps:
+      - name: Checkout the same qualified source
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd  # v5
+        with:
+          ref: ${{ env.SOURCE_COMMIT }}
+          persist-credentials: false
+
+      - name: Use Node.js 22 for Netlify
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444  # v5
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Prepare Netlify build tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci --prefix web --no-audit --no-fund
+          npm install --prefix "$RUNNER_TEMP/netlify-cli" --no-audit --no-fund netlify-cli@27.29.0
+          echo "$RUNNER_TEMP/netlify-cli/node_modules/.bin" >> "$GITHUB_PATH"
+
+      - name: Publish and verify the same release on Netlify
+        id: release
+        shell: bash
+        env:
+          NETLIFY_AUTH_TOKEN: ${{ secrets.NUTSNEWS_NETLIFY_AUTH_TOKEN }}
+          NETLIFY_SITE_ID: ${{ vars.NUTSNEWS_NETLIFY_SITE_ID }}
+          NETLIFY_TEAM_SLUG: ${{ vars.NUTSNEWS_NETLIFY_TEAM_SLUG }}
+          NUTSNEWS_NETLIFY_BUILD_BACKEND_TOKEN: ${{ secrets.NUTSNEWS_BACKEND_API_TOKEN }}
+        run: node scripts/deploy_netlify_release.mjs
+
+      - name: Record Netlify verification
+        shell: bash
+        env:
+          NETLIFY_DEPLOY_ID: ${{ steps.release.outputs.deploy_id }}
+        run: |
+          {
+            echo "## Verified Netlify production release"
+            echo "- Source commit $SOURCE_COMMIT"
+            echo "- Build $BUILD_ID"
+            echo "- [Netlify deployment](https://app.netlify.com/projects/nutsnews-standby/deploys/$NETLIFY_DEPLOY_ID)"
+          } >> "$GITHUB_STEP_SUMMARY"
