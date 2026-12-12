@@ -1,5 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { articleCacheTag, SITE_SHELL_CACHE_TAG } from "@/lib/cacheTags";
+import { isAllowedAdminEmail } from "@/lib/adminAuth";
+import { requiresAdminPortal, verifyAdminPortalRequest } from "@/lib/adminPortal";
 
 const NO_STORE_CACHE_CONTROL = "no-store, max-age=0";
 
@@ -40,11 +42,17 @@ function getBypassCacheHeaders(policy: string): HeaderMap {
   };
 }
 
-export function middleware(request: NextRequest) {
-  const response = NextResponse.next();
+export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
+  let response = NextResponse.next();
 
   if (isAdminRoute(pathname)) {
+    if (requiresAdminPortal()) {
+      const identity = await verifyAdminPortalRequest(request.headers, { method: request.method, pathname });
+      if (!isAllowedAdminEmail(identity?.email)) {
+        response = new NextResponse("Not found", { status: 404 });
+      }
+    }
     setHeaders(response, getBypassCacheHeaders("bypass-admin-cache"));
     response.headers.set("X-Robots-Tag", "noindex, nofollow, noarchive");
   }

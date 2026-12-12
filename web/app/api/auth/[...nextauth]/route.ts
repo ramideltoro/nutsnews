@@ -5,6 +5,11 @@ import { RuntimeSafetyError, assertOAuthCallback } from "@/lib/runtimeSafety";
 
 const OAUTH_DISABLED_ERROR = "OAuth callbacks are disabled in this environment.";
 
+function retiredAdminAuthRoute() {
+  return process.env.NUTSNEWS_RUNTIME_ENV === "production" ||
+    process.env.NUTSNEWS_ADMIN_PORTAL_MODE === "required";
+}
+
 function authRequestIdentity(request: NextRequest) {
   const requestUrl = new URL(request.url);
 
@@ -68,11 +73,13 @@ async function allowOAuthCallbacks(request: NextRequest) {
 }
 
 export async function GET(request: NextRequest) {
+  if (retiredAdminAuthRoute()) return new NextResponse("Not found", { status: 404 });
   const result = await allowOAuthCallbacks(request);
   return result.allowed ? handlers.GET(request) : oauthDisabledResponse(result.error);
 }
 
 export async function POST(request: NextRequest) {
+  if (retiredAdminAuthRoute()) return new NextResponse("Not found", { status: 404 });
   const result = await allowOAuthCallbacks(request);
   return result.allowed ? handlers.POST(request) : oauthDisabledResponse(result.error);
 }

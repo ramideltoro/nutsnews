@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { auth } from "@/auth";
 import { isAllowedAdminEmail } from "@/lib/adminAuth";
+import { PORTAL_ORIGIN, requiresAdminPortal } from "@/lib/adminPortal";
 import { assertSyntheticTestUser } from "@/lib/runtimeSafety";
 
 
@@ -37,7 +38,16 @@ async function ProtectedAdminRequest({
     redirect("/admin/access-denied");
   }
 
-  return <>{children}</>;
+  return (
+    <>
+      {requiresAdminPortal() && (
+        <nav aria-label="Operations portal" className="bg-neutral-950 px-6 py-3 text-sm text-amber-100">
+          <a href={PORTAL_ORIGIN} className="underline underline-offset-4">Observability home</a>
+        </nav>
+      )}
+      {children}
+    </>
+  );
 }
 
 export default function ProtectedAdminLayout({

@@ -436,11 +436,13 @@ if (productionSafeSurfaces) {
     throw new Error(`Contact validation probe returned HTTP ${contactResponse.status}`);
   }
 
-  const authResponse = await fetchAny(endpoint(baseUrl, "/api/auth/session"), "Auth session probe", {
-    headers: { Accept: "application/json" },
-  });
-  if (![200, 204, 302, 307].includes(authResponse.status)) {
-    throw new Error(`Auth session probe returned HTTP ${authResponse.status}`);
+  for (const pathname of ["/admin", "/admin/feeds", "/api/auth/session"]) {
+    const retired = await fetchAny(endpoint(baseUrl, pathname), "Retired admin route probe", {
+      redirect: "manual",
+    });
+    if (retired.status !== 404 || !retired.headers.get("cache-control")?.includes("no-store")) {
+      throw new Error(`Public production route ${pathname} must return an uncached HTTP 404`);
+    }
   }
 }
 

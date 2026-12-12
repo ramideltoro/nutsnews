@@ -2,7 +2,8 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { connection } from "next/server";
 import { formatAdminDateLabel, formatAdminDateTime } from "@/lib/adminTime";
-import { auth, signOut } from "@/auth";
+import { auth } from "@/auth";
+import { AdminSignOutForm } from "../AdminSignOutForm";
 import {
     type RecentShardRun,
     type ShardHealthRow,
@@ -1009,23 +1010,15 @@ export default async function AdminShardsPage() {
                                 {session?.user?.email}
                             </p>
 
-                            <form
-                                className="mt-4"
-                                action={async () => {
-                                    "use server";
-
-                                    await signOut({
-                                        redirectTo: "/",
-                                    });
-                                }}
-                            >
+                            <AdminSignOutForm
+                                className="mt-4">
                                 <button
                                     type="submit"
                                     className="w-full rounded-full border border-amber-300/25 bg-black/30 px-4 py-2 text-xs font-black uppercase tracking-[0.14em] text-amber-100 transition hover:border-amber-300/50 hover:bg-amber-400/10"
                                 >
                                     Sign out
                                 </button>
-                            </form>
+                            </AdminSignOutForm>
                         </div>
                     </div>
                 </header>

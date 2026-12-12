@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo } from "react";
 import Script from "next/script";
+import { usePathname } from "next/navigation";
 
 import {
   disableGoogleAnalytics,
@@ -12,6 +13,7 @@ import { useRuntimePublicConfig } from "@/lib/runtimePublicConfigClient";
 import { useAnalyticsConsent } from "./useAnalyticsConsent";
 
 export function RuntimeAnalytics() {
+  const pathname = usePathname();
   const config = useRuntimePublicConfig();
   const {
     browserBlocked: browserOptOut,
@@ -19,6 +21,7 @@ export function RuntimeAnalytics() {
   } = useAnalyticsConsent();
 
   const gaId =
+    pathname !== "/admin" && !pathname?.startsWith("/admin/") &&
     config?.telemetryEnabled && isGoogleAnalyticsMeasurementId(config.gaId)
       ? config.gaId
       : null;
