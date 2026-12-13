@@ -29,7 +29,7 @@ const GITHUB_ACTIONS_REVALIDATE_SECONDS = 300;
 const GITHUB_ACTIONS_STALE_HOURS = 72;
 const BACKUP_RESTORE_STALE_HOURS = 30;
 const GITHUB_ACTIONS_URL = `https://github.com/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/actions`;
-const GITHUB_ACTIONS_RUNS_API_URL = `https://api.github.com/repos/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/actions/runs?branch=${GITHUB_ACTIONS_BRANCH}&per_page=50`;
+const GITHUB_ACTIONS_API_URL = `https://api.github.com/repos/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}/actions`;
 const SLO_DOC_URL =
   "https://github.com/ramideltoro/nutsnews-docs/blob/main/SERVICE_LEVEL_OBJECTIVES.md";
 const SLO_MONTHLY_AVAILABILITY_TARGET = "99.5%";
@@ -44,16 +44,18 @@ const SLO_COMPONENT_SIGNAL_IDS = new Set([
   "db-growth",
   "translation-coverage",
   "backup-freshness",
-  "ci-status",
 ]);
 
 type GitHubWorkflowRequirement = {
   label: string;
   names: readonly string[];
   paths: readonly string[];
+  advisory?: boolean;
+  pullRequestOnly?: boolean;
+  staleHours?: number;
 };
 
-const REQUIRED_GITHUB_WORKFLOWS = [
+const READINESS_WORKFLOWS: readonly GitHubWorkflowRequirement[] = [
   {
     label: "Web CI",
     names: ["Web CI"],
@@ -68,11 +70,13 @@ const REQUIRED_GITHUB_WORKFLOWS = [
     label: "Preview smoke",
     names: ["Vercel Preview Smoke Test"],
     paths: [".github/workflows/vercel-preview-smoke.yml"],
+    advisory: true,
   },
   {
     label: "Lighthouse",
     names: ["Lighthouse CI"],
     paths: [".github/workflows/lighthouse-ci.yml"],
+    staleHours: 8 * 24,
   },
   {
     label: "Axe accessibility",
@@ -98,18 +102,21 @@ const REQUIRED_GITHUB_WORKFLOWS = [
     label: "Dependency Review",
     names: ["Dependency Review"],
     paths: [".github/workflows/dependency-review.yml"],
+    advisory: true,
+    pullRequestOnly: true,
   },
   {
     label: "OpenSSF Scorecard",
     names: ["OpenSSF Scorecard"],
     paths: [".github/workflows/openssf-scorecard.yml"],
+    staleHours: 8 * 24,
   },
   {
     label: "Snyk Security Scan",
     names: ["Snyk Security Scan"],
     paths: [".github/workflows/snyk.yml"],
   },
-] as const satisfies readonly GitHubWorkflowRequirement[];
+];
 
 const BACKUP_RESTORE_WORKFLOW = {
   label: "Backup restore fire drill",
@@ -1091,14 +1098,7 @@ async function buildBackupSignal() {
   }
 
   try {
-    const response = await fetch(GITHUB_ACTIONS_RUNS_API_URL, {
-      headers: {
-        Accept: "application/vnd.github+json",
-        Authorization: `Bearer ${token}`,
-        "X-GitHub-Api-Version": "2022-11-28",
-      },
-      next: { revalidate: GITHUB_ACTIONS_REVALIDATE_SECONDS },
-    });
+    const response = await fetchWorkflowRuns(BACKUP_RESTORE_WORKFLOW, token);
 
     if (!response.ok) {
       const rateLimited =
@@ -1160,15 +1160,28 @@ function matchesRequiredWorkflow(
   );
 }
 
+function workflowFileName(workflow: GitHubWorkflowRequirement) {
+  return workflow.paths[0].split("/").at(-1) ?? "";
+}
+
+function fetchWorkflowRuns(workflow: GitHubWorkflowRequirement, token: string) {
+  const query = new URLSearchParams({ per_page: "5" });
+  if (workflow.pullRequestOnly) query.set("event", "pull_request");
+  else query.set("branch", GITHUB_ACTIONS_BRANCH);
+
+  return fetch(`${GITHUB_ACTIONS_API_URL}/workflows/${workflowFileName(workflow)}/runs?${query}`, {
+    headers: {
+      Accept: "application/vnd.github+json",
+      Authorization: `Bearer ${token}`,
+      "X-GitHub-Api-Version": "2022-11-28",
+    },
+    signal: AbortSignal.timeout(10_000),
+    next: { revalidate: GITHUB_ACTIONS_REVALIDATE_SECONDS },
+  });
+}
+
 function getRequiredWorkflowHref(required: GitHubWorkflowRequirement) {
-  const workflowParts = required.paths[0]?.split("/") ?? [];
-  const workflowFile = workflowParts[workflowParts.length - 1];
-
-  if (!workflowFile) {
-    return GITHUB_ACTIONS_URL;
-  }
-
-  return `${GITHUB_ACTIONS_URL}/workflows/${workflowFile}`;
+  return `${GITHUB_ACTIONS_URL}/workflows/${workflowFileName(required)}`;
 }
 
 function workflowRunTimestamp(run: GitHubWorkflowRun) {
@@ -1198,10 +1211,6 @@ function isWorkflowRunOlderThan(updatedAt: string | null, hours: number) {
   return Date.now() - updatedTime > hours * 60 * 60 * 1000;
 }
 
-function isWorkflowRunStale(updatedAt: string | null) {
-  return isWorkflowRunOlderThan(updatedAt, GITHUB_ACTIONS_STALE_HOURS);
-}
-
 function mapWorkflowRunStatus(
   required: GitHubWorkflowRequirement,
   run: GitHubWorkflowRun | undefined,
@@ -1218,14 +1227,17 @@ function mapWorkflowRunStatus(
       updatedAt: null,
       href: getRequiredWorkflowHref(required),
       linkLabel: "Open workflow",
-      detail: "No matching workflow run was returned for the main branch.",
+      detail: required.pullRequestOnly
+        ? "No pull request workflow run was returned."
+        : "No workflow run was returned for the main branch.",
     };
   }
 
   const status = normalizeWorkflowValue(run.status);
   const conclusion = normalizeWorkflowValue(run.conclusion);
   const isCompleted = status === "completed";
-  const stale = isCompleted && isWorkflowRunStale(run.updated_at);
+  const staleHours = required.staleHours ?? GITHUB_ACTIONS_STALE_HOURS;
+  const stale = isCompleted && conclusion === "success" && isWorkflowRunOlderThan(run.updated_at, staleHours);
   const href = run.html_url ?? getRequiredWorkflowHref(required);
   const name = run.name ?? required.label;
 
@@ -1257,7 +1269,9 @@ function mapWorkflowRunStatus(
       updatedAt: run.updated_at,
       href,
       linkLabel: "Open run",
-      detail: "The latest completed run on main passed.",
+      detail: required.pullRequestOnly
+        ? "The latest completed pull request run passed."
+        : "The latest completed run on main passed.",
     };
   }
 
@@ -1277,7 +1291,7 @@ function mapWorkflowRunStatus(
       updatedAt: run.updated_at,
       href,
       linkLabel: "Open run",
-      detail: "The latest completed required workflow run needs attention.",
+      detail: "The latest completed workflow run needs attention.",
     };
   }
 
@@ -1293,7 +1307,7 @@ function mapWorkflowRunStatus(
     href,
     linkLabel: "Open run",
     detail: stale
-      ? `The latest completed run is older than ${GITHUB_ACTIONS_STALE_HOURS} hours.`
+      ? `The latest successful run is older than ${staleHours} hours.`
       : "The latest completed run was skipped, neutral, startup-failed, or otherwise not a clear success.",
   };
 }
@@ -1332,7 +1346,7 @@ function aggregateWorkflowStatus(workflows: ProductionReadinessWorkflow[]) {
     status: "green" as const,
     statusLabel: "Passing",
     value: `${workflows.length}/${workflows.length} green`,
-    detail: `All ${workflows.length} required GitHub Actions workflows have latest completed successful runs on main.`,
+    detail: `All ${workflows.length} required GitHub Actions workflows have a recent successful run on main.`,
     nextStep: "If promotion is blocked elsewhere, review GitHub Actions for non-required workflows.",
     href: GITHUB_ACTIONS_URL,
   };
@@ -1361,51 +1375,36 @@ async function buildCiSignal() {
     );
   }
 
-  try {
-    const response = await fetch(GITHUB_ACTIONS_RUNS_API_URL, {
-      headers: {
-        Accept: "application/vnd.github+json",
-        Authorization: `Bearer ${token}`,
-        "X-GitHub-Api-Version": "2022-11-28",
-      },
-      next: { revalidate: GITHUB_ACTIONS_REVALIDATE_SECONDS },
-    });
-
-    if (!response.ok) {
-      const rateLimited =
-        response.status === 403 &&
-        response.headers.get("x-ratelimit-remaining") === "0";
-      return buildCiFallbackSignal(
-        rateLimited
-          ? "Live GitHub Actions status is rate-limited. The admin app preserved the external verification fallback."
-          : `Live GitHub Actions status is unavailable because GitHub returned HTTP ${response.status}.`,
-      );
+  const workflows = await Promise.all(READINESS_WORKFLOWS.map(async (workflow) => {
+    let row = mapWorkflowRunStatus(workflow, undefined);
+    try {
+      const response = await fetchWorkflowRuns(workflow, token);
+      if (!response.ok) throw new Error(`GitHub returned HTTP ${response.status}.`);
+      const data = (await response.json()) as GitHubWorkflowRunsResponse;
+      if (!Array.isArray(data.workflow_runs)) throw new Error("GitHub returned an unexpected response.");
+      row = mapWorkflowRunStatus(workflow, findLatestWorkflowRun(data.workflow_runs, workflow));
+    } catch {
+      row = {
+        ...row,
+        statusLabel: "Unavailable",
+        githubStatus: "unavailable",
+        conclusion: "unknown",
+        detail: "The GitHub Actions lookup for this workflow failed.",
+      };
     }
+    return workflow.advisory ? { ...row, detail: `Advisory for production. ${row.detail}` } : row;
+  }));
+  const aggregate = aggregateWorkflowStatus(
+    workflows.filter((_, index) => !READINESS_WORKFLOWS[index].advisory),
+  );
 
-    const data = (await response.json()) as GitHubWorkflowRunsResponse;
-    const runs = Array.isArray(data.workflow_runs) ? data.workflow_runs : [];
-    const workflows = REQUIRED_GITHUB_WORKFLOWS.map((required) =>
-      mapWorkflowRunStatus(required, findLatestWorkflowRun(runs, required)),
-    );
-    const aggregate = aggregateWorkflowStatus(workflows);
-
-    return signal({
-      id: "ci-status",
-      title: "CI status",
-      status: aggregate.status,
-      statusLabel: aggregate.statusLabel,
-      value: aggregate.value,
-      detail: aggregate.detail,
-      nextStep: aggregate.nextStep,
-      href: aggregate.href,
-      linkLabel: "Open GitHub Actions",
-      workflows,
-    });
-  } catch {
-    return buildCiFallbackSignal(
-      "Live GitHub Actions status is unavailable because the GitHub API request failed before a response was returned.",
-    );
-  }
+  return signal({
+    id: "ci-status",
+    title: "CI status",
+    ...aggregate,
+    linkLabel: "Open GitHub Actions",
+    workflows,
+  });
 }
 
 type ProductionReadinessDataSourceFailure = "backend-api" | "supabase" | "unknown";
