@@ -170,6 +170,7 @@ jobs:
           const sha = process.env.GITHUB_SHA ?? "";
           const token = process.env.GITHUB_TOKEN ?? "";
           const helpers = [
+            ["scripts/vercel_fair_use.mjs", `${process.env.RUNNER_TEMP}/vercel_fair_use.mjs`],
             ["scripts/dual_target_web_smoke.mjs", `${process.env.RUNNER_TEMP}/dual_target_web_smoke.mjs`],
             [
               "scripts/dual_target_web_smoke_contract.mjs",
@@ -200,6 +201,7 @@ jobs:
           node --check "$RUNNER_TEMP/dual_target_web_smoke.mjs"
           node --check "$RUNNER_TEMP/dual_target_web_smoke_contract.mjs"
           node --check "$RUNNER_TEMP/staging_qualification_admin_backend_evidence.mjs"
+          node --check "$RUNNER_TEMP/vercel_fair_use.mjs"
 
       - name: Verify VPS staging admin backend operation evidence
         id: staging_admin_backend_evidence
@@ -296,13 +298,25 @@ jobs:
             )
           fi
           deploy_output="$RUNNER_TEMP/vercel-production-deploy.txt"
-          npx --yes vercel@latest deploy \
+          deploy_error="$RUNNER_TEMP/vercel-production-deploy.stderr"
+          if npx --yes vercel@latest deploy \
             --prod \
             --skip-domain \
             --force \
             --archive=tgz \
             --token "$VERCEL_TOKEN" \
-            "${vercel_identity_flags[@]}" > "$deploy_output"
+            "${vercel_identity_flags[@]}" > "$deploy_output" 2> "$deploy_error"; then
+            cat "$deploy_error" >&2
+          else
+            deploy_status=$?
+            cat "$deploy_error" >&2
+            if [[ "$ORDERED_RELEASE" == "true" ]] &&
+              node "$RUNNER_TEMP/vercel_fair_use.mjs" "$deploy_error"; then
+              echo "skip_reason=fair_use" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            exit "$deploy_status"
+          fi
           deployment_url="$(grep -Eo 'https://[^[:space:]]+' "$deploy_output" | tail -n 1)"
           if [[ -z "$deployment_url" ]]; then
             echo "Vercel CLI did not return a deployment URL." >&2
@@ -354,8 +368,16 @@ jobs:
           );
           NODE
 
+      - name: Record Vercel fair-use skip
+        if: steps.stage.outputs.skip_reason == 'fair_use'
+        shell: bash
+        run: |
+          echo "::warning::Vercel rejected this deployment because the team exceeded its fair-use limits. The protected release will continue to Netlify."
+          echo "Vercel deployment was skipped after Vercel reported a team fair-use block." >> "$GITHUB_STEP_SUMMARY"
+
       - name: Run staged Vercel qualification smoke
         id: staged_smoke
+        if: steps.stage.outputs.skip_reason != 'fair_use'
         shell: bash
         working-directory: web
         env:
@@ -379,7 +401,7 @@ jobs:
 
       - name: Run Vercel production admin backend operation smoke
         id: vercel_admin_backend_smoke
-        if: ${{ env.DATABASE_PROVIDER_MODE == 'backend_postgres_primary' }}
+        if: steps.stage.outputs.skip_reason != 'fair_use' && env.DATABASE_PROVIDER_MODE == 'backend_postgres_primary'
         shell: bash
         working-directory: web
         env:
@@ -410,6 +432,7 @@ jobs:
 
       - name: Promote staged Vercel deployment after qualification
         id: promote
+        if: steps.stage.outputs.skip_reason != 'fair_use'
         shell: bash
         working-directory: web
         env:
@@ -426,6 +449,7 @@ jobs:
           echo "result=promoted" >> "$GITHUB_OUTPUT"
 
       - name: Verify Vercel production identity
+        if: steps.stage.outputs.skip_reason != 'fair_use'
         shell: bash
         env:
           DEPLOYMENT_URL: ${{ steps.stage.outputs.staged_deployment_url }}
@@ -538,6 +562,7 @@ jobs:
           NODE
 
       - name: Purge deployed site shell from Cloudflare
+        if: steps.stage.outputs.skip_reason != 'fair_use'
         env:
           NUTSNEWS_RUNTIME_ENV: production
           NUTSNEWS_SIDE_EFFECTS_MODE: live
@@ -556,6 +581,7 @@ jobs:
         run: node scripts/cloudflare_purge_cache.mjs
 
       - name: Summarize Vercel production deployment
+        if: steps.stage.outputs.skip_reason != 'fair_use'
         shell: bash
         env:
           STAGED_DEPLOYMENT_URL: ${{ steps.stage.outputs.staged_deployment_url }}
@@ -608,6 +634,7 @@ jobs:
           STAGED_DEPLOYMENT_URL: ${{ steps.stage.outputs.staged_deployment_url }}
           VERCEL_DEPLOYMENT_ID: ${{ steps.stage.outputs.vercel_deployment_id }}
           VERCEL_SOURCE_SHA: ${{ steps.stage.outputs.vercel_source_sha }}
+          VERCEL_SKIP_REASON: ${{ steps.stage.outputs.skip_reason }}
           STAGED_SMOKE_RESULT: ${{ steps.staged_smoke.outputs.result }}
           STAGING_ADMIN_BACKEND_ARTIFACT_NAME: ${{ steps.staging_admin_backend_evidence.outputs.artifact_name || '' }}
           STAGING_ADMIN_BACKEND_OPERATION_COUNT: ${{ steps.staging_admin_backend_evidence.outputs.operation_count || '' }}
@@ -639,6 +666,7 @@ jobs:
             vercel_deployment_id: process.env.VERCEL_DEPLOYMENT_ID || "",
             vercel_deployment_url: process.env.STAGED_DEPLOYMENT_URL || "",
             vercel_source_sha: process.env.VERCEL_SOURCE_SHA || "",
+            vercel_skip_reason: process.env.VERCEL_SKIP_REASON || "",
             vercel_config_generation: process.env.VERCEL_CONFIG_GENERATION || "",
             vercel_admin_backend_smoke_result: process.env.VERCEL_ADMIN_BACKEND_SMOKE_RESULT || "",
             vercel_admin_backend_operation_count: process.env.VERCEL_ADMIN_BACKEND_OPERATION_COUNT || "",
@@ -663,7 +691,7 @@ jobs:
           retention-days: 90
 
   netlify:
-    name: Deploy verified Vercel release to Netlify
+    name: Deploy qualified release to Netlify
     needs: deploy
     if: ${{ success() && github.event.action == 'nutsnews-hosted-production-release' }}
     runs-on: ubuntu-latest

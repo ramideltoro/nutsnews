@@ -315,5 +315,5 @@ jobs:
             echo "- Staging Supabase migration: verified at the candidate head"
             echo "- Protected release chain: accepted"
             echo
-            echo "The infra chain qualifies VPS staging, deploys the verified release to Vercel and then Netlify, and applies VPS production after both hosted checks pass."
+            echo "The infra chain qualifies VPS staging, checks Vercel, verifies the Netlify deployment, and then applies VPS production. A confirmed Vercel fair-use block allows the chain to continue to Netlify."
           } >> "$GITHUB_STEP_SUMMARY"

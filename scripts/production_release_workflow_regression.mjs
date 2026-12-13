@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isVercelFairUseBlock } from "./vercel_fair_use.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const workflowDir = resolve(root, ".github/workflows");
@@ -194,7 +195,7 @@ requireText(
 );
 requireText(
   automaticReleaseWorkflow,
-  "The infra chain qualifies VPS staging, deploys the verified release to Vercel and then Netlify, and applies VPS production after both hosted checks pass.",
+  "A confirmed Vercel fair-use block allows the chain to continue to Netlify.",
   "Automatic release summary must describe the complete protected release chain.",
 );
 
@@ -239,6 +240,30 @@ for (const protection of [
   "run: node scripts/deploy_netlify_release.mjs",
 ]) {
   requireText(vercelRecoveryWorkflow, protection, "The hosted workflow must bind and verify both deployments.");
+}
+const fairUseError = "✗ Your Team exceeded our fair use limits and has been blocked.";
+assert.equal(isVercelFairUseBlock(fairUseError), true);
+assert.equal(isVercelFairUseBlock(`Retrieving project…\r\n\x1b[31m${fairUseError}\x1b[0m\r\n`), true);
+for (const stderr of [
+  "",
+  "Error: Authentication failed",
+  "Error: HTTP 402 DEPLOYMENT_DISABLED",
+  "Error: HTTP 429 rate limit exceeded",
+  "Error: Account is blocked.",
+  "Error: Build failed",
+  `${fairUseError}\nError: Build failed`,
+  `Build log: ${fairUseError}`,
+]) {
+  assert.equal(isVercelFairUseBlock(stderr), false, `Failure must block promotion: ${stderr}`);
+}
+for (const protection of [
+  'if [[ "$ORDERED_RELEASE" == "true" ]] &&',
+  'node "$RUNNER_TEMP/vercel_fair_use.mjs" "$deploy_error"; then',
+  'exit "$deploy_status"',
+  "if: steps.stage.outputs.skip_reason == 'fair_use'",
+  "if: steps.stage.outputs.skip_reason != 'fair_use'",
+]) {
+  requireText(vercelRecoveryWorkflow, protection, "Only a Vercel deploy fair-use failure may skip Vercel.");
 }
 requireText(
   vercelRecoveryWorkflow,
