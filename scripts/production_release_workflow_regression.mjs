@@ -242,8 +242,10 @@ for (const protection of [
   requireText(vercelRecoveryWorkflow, protection, "The hosted workflow must bind and verify both deployments.");
 }
 const fairUseError = "✗ Your Team exceeded our fair use limits and has been blocked.";
+const billingHint = "Check the billing or feature requirement reported above with a team owner. Retry after that requirement is resolved.";
 assert.equal(isVercelFairUseBlock(fairUseError), true);
 assert.equal(isVercelFairUseBlock(`Retrieving project…\r\n\x1b[31m${fairUseError}\x1b[0m\r\n`), true);
+assert.equal(isVercelFairUseBlock(`Deploying nutsnews/nutsnews\n${fairUseError}\n  ${billingHint}\n`), true);
 for (const stderr of [
   "",
   "Error: Authentication failed",
@@ -251,7 +253,10 @@ for (const stderr of [
   "Error: HTTP 429 rate limit exceeded",
   "Error: Account is blocked.",
   "Error: Build failed",
+  billingHint,
+  `Error: Account is blocked.\n  ${billingHint}`,
   `${fairUseError}\nError: Build failed`,
+  `${fairUseError}\n  ${billingHint}\nError: Build failed`,
   `Build log: ${fairUseError}`,
 ]) {
   assert.equal(isVercelFairUseBlock(stderr), false, `Failure must block promotion: ${stderr}`);
