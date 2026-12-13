@@ -107,16 +107,10 @@
     "vitest": "^4.1.10"
   },
   "overrides": {
+    "cross-spawn": "7.1.1",
+    "glob": "14.0.6",
+    "ws": "8.23.0",
     "webpack": "5.108.0",
-    "@sentry/bundler-plugin-core": {
-      "glob": {
-        "minimatch": "11.0.5"
-      }
-    },
-    "@typescript-eslint/typescript-estree": {
-      "minimatch": "11.0.5"
-    },
-    "minimatch@3.1.5": "11.0.5",
     "browserslist": "4.28.8",
     "chrome-launcher": "1.2.1",
     "fast-uri": "4.2.3",
@@ -131,6 +125,6 @@
     "proxy-agent": "8.0.2",
     "puppeteer-core": "25.16.0",
     "brace-expansion": "5.0.12",
-    "minimatch": "11.0.5"
+    "minimatch": "11.0.13"
   }
 }

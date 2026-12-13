@@ -28,7 +28,9 @@ for (const required of [
   'import "server-only"',
   "process.env.ACTIONS_READ_TOKEN",
   "https://api.github.com/repos/",
-  "actions/runs?branch=${GITHUB_ACTIONS_BRANCH}&per_page=50",
+  "/workflows/${workflowFileName(workflow)}/runs?${query}",
+  'query.set("branch", GITHUB_ACTIONS_BRANCH)',
+  'query.set("event", "pull_request")',
   'const GITHUB_ACTIONS_BRANCH = "main"',
   "application/vnd.github+json",
   "Authorization: `Bearer ${token}`",
@@ -53,7 +55,7 @@ for (const required of [
   "branch: run.head_branch ?? GITHUB_ACTIONS_BRANCH",
   "commitSha: run.head_sha ?? \"unknown\"",
   "ACTIONS_READ_TOKEN is not configured",
-  "Live GitHub Actions status is unavailable because the GitHub API request failed before a response was returned.",
+  "The GitHub Actions lookup for this workflow failed.",
   "rate-limited",
 ]) {
   assertIncludes(lib, required, "adminProductionReadiness.ts GitHub Actions integration");

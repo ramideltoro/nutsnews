@@ -170,9 +170,37 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
 });
 
 describe("admin production readiness data access", () => {
+  it("tracks each workflow separately and keeps CI failures out of service error budgets", async () => {
+    vi.stubEnv("ACTIONS_READ_TOKEN", "ci-read-test-token");
+    mocks.getDatabaseProviderMode.mockReturnValue("backend_postgres_primary");
+    mocks.callBackendDatabaseOperation.mockResolvedValue(backendReadinessSnapshot());
+    const fetchMock = vi.fn(async (url: string) => {
+      const file = new URL(url).pathname.split("/").at(-2)!;
+      const conclusion = file === "osv-scanner.yml" ? "failure" :
+        file === "vercel-preview-smoke.yml" ? "skipped" : "success";
+      const updated = file === "lighthouse-ci.yml" ? "2026-07-17T12:00:00Z" : NOW.toISOString();
+      return Response.json({ workflow_runs: [{
+        name: null,
+        path: `.github/workflows/${file}`,
+        status: "completed",
+        conclusion,
+        updated_at: updated,
+      }] });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const { getAdminProductionReadinessDashboardData } = await import("@/lib/adminProductionReadiness");
+    const data = await getAdminProductionReadinessDashboardData();
+    const ci = data.signals.find((signal) => signal.id === "ci-status");
+    expect(ci).toMatchObject({ status: "red", value: "1 red" });
+    expect(ci?.workflows?.find((workflow) => workflow.name === "Lighthouse")).toMatchObject({ status: "green" });
+    expect(ci?.workflows?.find((workflow) => workflow.name === "Preview smoke")?.detail).toContain("Advisory");
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/workflows/dependency-review.yml/runs?per_page=5&event=pull_request"), expect.anything());
+    expect(data.signals.find((signal) => signal.id === "slo-error-budgets")?.detail).not.toContain("CI status");
+  });
   it("loads the readiness snapshot through the backend API without touching Supabase in backend primary mode", async () => {
     mocks.getDatabaseProviderMode.mockReturnValue("backend_postgres_primary");
     mocks.getRuntimeSafetyPolicy.mockReturnValue({
